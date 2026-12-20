@@ -27,7 +27,6 @@ export class WebAudioRecorder implements AudioRecorderService {
   private cb?: RecorderCallbacks;
   private state: RecorderState = 'idle';
   private segmentIndex = 0;
-  private seq = 0;
   private segmentParts: Blob[] = [];
   private segmentActiveMs = 0;
   private closedDurations = new Map<number, number>();
@@ -68,8 +67,8 @@ export class WebAudioRecorder implements AudioRecorderService {
     this.state = 'recording';
     this.stream.getAudioTracks()[0]?.addEventListener('ended', () => {
       if (this.state !== 'idle') {
-        this.cb?.onInterrupted?.('המיקרופון נותק');
-        void this.stop();
+        this.cb?.onInterrupted?.('המיקרופון נותק, ההקלטה נעצרה. מה שהוקלט נשמר.');
+        this.cb?.onStopped?.();
       }
     });
     this.startSegment();
@@ -112,7 +111,7 @@ export class WebAudioRecorder implements AudioRecorderService {
     });
     this.recorder = rec;
     this.segmentParts = [];
-    this.seq = 0;
+    let seq = 0; // מונה לכל מקטע בנפרד: הנתח האחרון של מקטע קודם מגיע אחרי שהחדש כבר התחיל
     this.segmentActiveMs = 0;
     this.activeSince = performance.now();
     const segIndex = this.segmentIndex;
@@ -121,7 +120,7 @@ export class WebAudioRecorder implements AudioRecorderService {
     rec.ondataavailable = (e) => {
       if (!e.data || e.data.size === 0) return;
       parts.push(e.data);
-      void this.cb?.onChunk?.({ segmentIndex: segIndex, seq: this.seq++, blob: e.data, mimeType: mime });
+      void this.cb?.onChunk?.({ segmentIndex: segIndex, seq: seq++, blob: e.data, mimeType: mime });
     };
     rec.onerror = (e) => this.cb?.onError?.(new Error(String((e as ErrorEvent).message || 'שגיאת הקלטה')));
 

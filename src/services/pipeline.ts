@@ -33,7 +33,9 @@ export function processLecture(id: number, opts: { from?: 'start' | 'summary' } 
   running.set(id, ctrl);
   const job = queue.then(() => runPipeline(id, ctrl.signal, opts).finally(() => running.delete(id)));
   queue = job.catch(() => undefined);
-  void patch(id, { progressText: 'ממתין בתור לעיבוד...', error: undefined });
+  void db.lectures.get(id).then((l) => {
+    if (l && (l.status === 'pending' || l.status === 'error')) return patch(id, { status: 'pending', progressText: 'ממתין בתור לעיבוד...', error: undefined });
+  });
   return job;
 }
 
@@ -41,6 +43,7 @@ async function runPipeline(id: number, signal: AbortSignal, opts: { from?: 'star
   const s = getSettings();
   let stage: LectureStatus = 'preparing';
   try {
+    if (signal.aborted) throw new DOMException('בוטל', 'AbortError');
     const lecture = await db.lectures.get(id);
     if (!lecture) return;
     const course = await db.courses.get(lecture.courseId);
@@ -72,8 +75,10 @@ async function runPipeline(id: number, signal: AbortSignal, opts: { from?: 'star
             Math.max(60, s.chunkMinutes * 60),
             (text, frac) =>
               void patch(id, { progressText: text, progress: frac !== undefined ? { done: Math.round(frac * 100), total: 100 } : undefined }),
+            signal,
           );
         } catch (e) {
+          if ((e as Error).name === 'AbortError' || signal.aborted) throw new DOMException('בוטל', 'AbortError');
           // גיבוי: אם מנוע ההמרה לא נטען — שולחים את הקבצים כמו שהם, אם הם קטנים מספיק
           const small = parts.every((p) => p.blob.size < 14 * 1024 * 1024);
           if (!small) throw new Error(`עיבוד השמע נכשל: ${(e as Error).message}`);
@@ -160,6 +165,8 @@ async function runPipeline(id: number, signal: AbortSignal, opts: { from?: 'star
 
 /** מחזיר שיעורים ש"נתקעו" באמצע עיבוד (למשל כי האפליקציה נסגרה) למצב שאפשר להמשיך ממנו */
 export async function recoverInterruptedProcessing() {
+  const queued = await db.lectures.where('status').equals('pending').toArray();
+  for (const l of queued) if (l.progressText === 'ממתין בתור לעיבוד...') await patch(l.id!, { progressText: undefined });
   const stuck = await db.lectures.where('status').anyOf('preparing', 'transcribing', 'summarizing').toArray();
   for (const l of stuck) {
     if (running.has(l.id!)) continue;

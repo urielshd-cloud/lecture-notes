@@ -43,7 +43,12 @@ export class NativeAudioRecorder implements AudioRecorderService {
     return r.microphone === 'granted';
   }
 
+  /** המקטעים שהשירות דיווח עליהם בעצירה — כדי לוודא שכולם נשמרו לפני מחיקה מהדיסק */
+  lastSegments: NativeSegmentInfo[] = [];
+
   private deliver(seg: NativeSegmentInfo) {
+    // אירועים נשמרים עד שמאזינים — מתעלמים מאירועים של הקלטות קודמות
+    if (!this.sessionId || seg.sessionId !== this.sessionId) return;
     if (this.delivered.has(seg.index)) return;
     this.delivered.add(seg.index);
     this.queue = this.queue.then(async () => {
@@ -63,15 +68,21 @@ export class NativeAudioRecorder implements AudioRecorderService {
 
   private async listen() {
     this.handles.push(await BackgroundRecorder.addListener('segment', (s) => this.deliver(s)));
-    this.handles.push(await BackgroundRecorder.addListener('error', (e) => this.cb?.onError?.(new Error(e.message))));
+    this.handles.push(
+      await BackgroundRecorder.addListener('error', (e) => {
+        if (e.sessionId && e.sessionId !== this.sessionId) return;
+        this.cb?.onError?.(new Error(e.message));
+      }),
+    );
     this.handles.push(
       await BackgroundRecorder.addListener('interrupted', (e) => {
+        if (!this.sessionId || (e.sessionId && e.sessionId !== this.sessionId)) return;
         if (e.reason === 'silenced') {
           this.cb?.onInterrupted?.('אפליקציה אחרת תפסה את המיקרופון (למשל שיחה). ההקלטה ממשיכה ותחזור כשהמיקרופון יתפנה.');
           return;
         }
         this.cb?.onInterrupted?.(e.reason === 'stopped_from_notification' ? 'ההקלטה נעצרה מההתראה' : 'ההקלטה נעצרה בגלל שגיאה');
-        if (this.state !== 'idle') void this.stop();
+        if (this.state !== 'idle') this.cb?.onStopped?.();
       }),
     );
   }
@@ -81,9 +92,10 @@ export class NativeAudioRecorder implements AudioRecorderService {
     this.poll = window.setInterval(async () => {
       try {
         const s = await BackgroundRecorder.getStatus();
+        if (this.state === 'idle') return;
         this.elapsedMs = s.elapsedMs;
         this.level = s.level;
-        if (!s.recording && this.state !== 'idle') void this.stop();
+        if (!s.recording) this.cb?.onStopped?.();
         else if (s.recording) this.state = s.paused ? 'paused' : 'recording';
       } catch {
         /* ignore */
@@ -111,13 +123,22 @@ export class NativeAudioRecorder implements AudioRecorderService {
     const perm = await BackgroundRecorder.checkPermissions();
     if (perm.microphone !== 'granted' || perm.notifications !== 'granted') await BackgroundRecorder.requestPermissions();
     await this.listen();
-    const r = await BackgroundRecorder.start({
-      segmentSeconds: options.segmentSeconds,
-      bitrate: options.bitrate,
-      sampleRate: 16000,
-      notificationTitle: options.notificationTitle,
-      notificationText: options.notificationText,
-    });
+    let r: { sessionId: string };
+    try {
+      r = await BackgroundRecorder.start({
+        segmentSeconds: options.segmentSeconds,
+        bitrate: options.bitrate,
+        sampleRate: 16000,
+        notificationTitle: options.notificationTitle,
+        notificationText: options.notificationText,
+      });
+    } catch (e) {
+      for (const h of this.handles) await h.remove();
+      this.handles = [];
+      const msg = (e as Error).message ?? '';
+      if (/PERMISSION/i.test(msg)) throw new Error('אין הרשאה למיקרופון. אשר גישה למיקרופון בהגדרות האפליקציה.');
+      throw e;
+    }
     this.sessionId = r.sessionId;
     this.state = 'recording';
     this.startPolling();
@@ -139,7 +160,8 @@ export class NativeAudioRecorder implements AudioRecorderService {
     window.clearInterval(this.poll);
     try {
       const r = await BackgroundRecorder.stop();
-      for (const s of r.segments) this.deliver(s);
+      this.lastSegments = r.segments.filter((s) => s.sessionId === this.sessionId || !s.sessionId);
+      for (const s of this.lastSegments) this.deliver({ ...s, sessionId: this.sessionId! });
     } catch (e) {
       this.cb?.onError?.(e as Error);
     }

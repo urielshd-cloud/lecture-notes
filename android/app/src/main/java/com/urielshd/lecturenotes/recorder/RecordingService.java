@@ -65,9 +65,9 @@ public class RecordingService extends Service {
     public interface Listener {
         void onSegment(SegmentInfo segment);
 
-        void onError(String message);
+        void onError(String sessionId, String message);
 
-        void onInterrupted(String reason);
+        void onInterrupted(String sessionId, String reason);
     }
 
     /** תשובה לבקשת התחלה (נקראת על ה-main thread) */
@@ -200,7 +200,7 @@ public class RecordingService extends Service {
             if (isRecording()) {
                 stopRecording();
                 Listener l = listener;
-                if (l != null) l.onInterrupted("stopped_from_notification");
+                if (l != null) l.onInterrupted(sessionId, "stopped_from_notification");
             } else {
                 stopSelf();
             }
@@ -454,7 +454,7 @@ public class RecordingService extends Service {
         }
         if (nowSilenced) {
             Listener l = listener;
-            if (l != null) l.onInterrupted("silenced");
+            if (l != null) l.onInterrupted(sessionId, "silenced");
         }
     }
 
@@ -557,8 +557,8 @@ public class RecordingService extends Service {
         lastResult = new StopResult(sessionId, new ArrayList<>(segments));
         Listener l = listener;
         if (l != null) {
-            l.onError(message);
-            l.onInterrupted("error");
+            l.onError(sessionId, message);
+            l.onInterrupted(sessionId, "error");
         }
         shutdownService();
     }

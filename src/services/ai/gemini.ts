@@ -62,7 +62,7 @@ function toApiError(status: number, body: any, model: string): ApiError {
   const retry = details.find((d) => String(d['@type']).includes('RetryInfo'))?.retryDelay as string | undefined;
   const retryAfterSec = retry ? parseFloat(retry) : undefined;
   const quotaFailure = details.find((d) => String(d['@type']).includes('QuotaFailure'));
-  const perDay = JSON.stringify(quotaFailure ?? '').match(/PerDay|limit: 0|free_tier.*limit.?0/i);
+  const perDay = /PerDay/i.test(JSON.stringify(quotaFailure ?? '')) || /limit:\s*0\b|per day|PerDay/i.test(msg);
   if (status === 400 && /api key not valid|API_KEY_INVALID/i.test(msg)) {
     return new ApiError('מפתח ה-Gemini לא תקין. בדוק אותו במסך ההגדרות.', 400);
   }

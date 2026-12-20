@@ -78,12 +78,38 @@ export async function prepareAudio(
   inputs: PrepInput[],
   chunkSec: number,
   onProgress?: (text: string, fraction?: number) => void,
+  signal?: AbortSignal,
 ): Promise<PreparedPiece[]> {
   const ff = await loadFfmpeg((t) => onProgress?.(t));
+  // עצירה באמצע ההמרה: עוצרים את ה-worker וטוענים מחדש בפעם הבאה
+  const onAbort = () => {
+    try {
+      ff.terminate();
+    } catch {
+      /* ignore */
+    }
+    ffmpegPromise = null;
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await prepareWith(ff, inputs, chunkSec, onProgress, signal);
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+async function prepareWith(
+  ff: FFmpeg,
+  inputs: PrepInput[],
+  chunkSec: number,
+  onProgress?: (text: string, fraction?: number) => void,
+  signal?: AbortSignal,
+): Promise<PreparedPiece[]> {
   const pieces: PreparedPiece[] = [];
   let offset = 0;
 
   for (let i = 0; i < inputs.length; i++) {
+    if (signal?.aborted) throw new DOMException('בוטל', 'AbortError');
     const input = inputs[i];
     const inName = `in_${i}.${extFor(input.mimeType, input.fileName)}`;
     const label = inputs.length > 1 ? `קובץ ${i + 1} מתוך ${inputs.length}` : 'הקובץ';
@@ -127,9 +153,16 @@ export async function prepareAudio(
       await ff.deleteFile(name).catch(() => undefined);
       // קצב קבוע: משך = גודל * 8 / קצב (מדויק עד כדי חלקי שנייה)
       const durationSec = (data.byteLength * 8) / OUT_BITRATE;
-      if (durationSec < 0.5) continue; // שארית ריקה בסוף
       const blob = new Blob([data.slice().buffer as ArrayBuffer], { type: 'audio/mpeg' });
-      pieces.push({ offsetSec: offset, durationSec, blob, mimeType: 'audio/mpeg' });
+      const prev = pieces[pieces.length - 1];
+      if (durationSec < 30 && prev) {
+        // שארית קצרה (למשל 0.6 שניות בסוף מקטע) — מצרפים לקטע הקודם במקום לבזבז בקשה.
+        // MP3 בקצב קבוע אפשר לחבר פשוט ברצף בייטים.
+        prev.blob = new Blob([prev.blob, blob], { type: 'audio/mpeg' });
+        prev.durationSec += durationSec;
+      } else if (durationSec >= 0.5) {
+        pieces.push({ offsetSec: offset, durationSec, blob, mimeType: 'audio/mpeg' });
+      }
       offset += durationSec;
     }
   }

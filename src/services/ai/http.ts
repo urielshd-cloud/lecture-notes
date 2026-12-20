@@ -14,11 +14,16 @@ export class ApiError extends Error {
 
 export const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
-    const t = setTimeout(resolve, ms);
-    signal?.addEventListener('abort', () => {
+    if (signal?.aborted) return reject(new DOMException('בוטל', 'AbortError'));
+    const onAbort = () => {
       clearTimeout(t);
       reject(new DOMException('בוטל', 'AbortError'));
-    });
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 
 /**

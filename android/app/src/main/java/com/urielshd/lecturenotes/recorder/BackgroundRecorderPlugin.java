@@ -42,15 +42,17 @@ public class BackgroundRecorderPlugin extends Plugin {
         }
 
         @Override
-        public void onError(String message) {
+        public void onError(String sessionId, String message) {
             JSObject o = new JSObject();
+            o.put("sessionId", sessionId);
             o.put("message", message);
             notifyListeners("error", o, true);
         }
 
         @Override
-        public void onInterrupted(String reason) {
+        public void onInterrupted(String sessionId, String reason) {
             JSObject o = new JSObject();
+            o.put("sessionId", sessionId);
             o.put("reason", reason);
             notifyListeners("interrupted", o, true);
         }

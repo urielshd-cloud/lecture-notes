@@ -11,6 +11,19 @@ import { copyText, formatDate, go, Icon, Sheet, StatusSteps, TopBar, toast } fro
 
 type Tab = 'summary' | 'transcript' | 'images';
 
+/** כתובות זמניות לקבצים — נוצרות ומשוחררות בתוך effect (בטוח גם ב-StrictMode) */
+function useObjectUrls(blobs: Blob[]) {
+  const [urls, setUrls] = useState<string[]>([]);
+  const key = blobs.map((b) => `${b.size}:${b.type}`).join('|');
+  useEffect(() => {
+    const u = blobs.map((b) => URL.createObjectURL(b));
+    setUrls(u);
+    return () => u.forEach((x) => URL.revokeObjectURL(x));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, blobs.length]);
+  return urls;
+}
+
 export function LecturePage({ id }: { id: number }) {
   const lecture = useLiveQuery(() => db.lectures.get(id), [id]);
   const course = useLiveQuery(() => (lecture ? db.courses.get(lecture.courseId) : undefined), [lecture?.courseId]);
@@ -143,7 +156,7 @@ function ProcessCard({ lecture, busy }: { lecture: Lecture; busy: boolean }) {
         </p>
       )}
       <div className="flex gap-2 flex-wrap">
-        {lecture.status === 'pending' && (
+        {lecture.status === 'pending' && !isProcessing(id) && (
           <button className="btn-primary flex-1" disabled={noKey} onClick={() => processLecture(id)}>תמלל וסכם</button>
         )}
         {lecture.status === 'error' && (
@@ -171,8 +184,7 @@ const AudioPlayer = forwardRef<PlayerHandle, { parts: AudioPart[] }>(function Au
   const [idx, setIdx] = useState(0);
   const el = useRef<HTMLAudioElement>(null);
   const pendingSeek = useRef<number | null>(null);
-  const urls = useMemo(() => parts.map((p) => URL.createObjectURL(p.blob)), [parts]);
-  useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
+  const urls = useObjectUrls(parts.map((p) => p.blob));
   const offsets = useMemo(() => {
     let o = 0;
     return parts.map((p) => {
@@ -336,8 +348,7 @@ function ImagesTab({ lectureId, images }: { lectureId: number; images: { id?: nu
   const camRef = useRef<HTMLInputElement>(null);
   const galRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState<string | null>(null);
-  const urls = useMemo(() => images.map((i) => URL.createObjectURL(i.blob)), [images]);
-  useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
+  const urls = useObjectUrls(images.map((i) => i.blob));
   async function add(files: FileList | null) {
     if (!files) return;
     for (const f of files) await db.images.add({ lectureId, blob: f, createdAt: Date.now() });

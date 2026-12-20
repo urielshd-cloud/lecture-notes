@@ -18,6 +18,7 @@ class RecordingController {
   courseId: number | null = null;
   startedAt = 0;
   lastWarning = '';
+  private stopping = false;
   private listeners = new Set<Listener>();
 
   subscribe(l: Listener) {
@@ -68,6 +69,7 @@ class RecordingController {
     this.lectureId = lectureId;
     this.courseId = courseId;
     this.startedAt = Date.now();
+    this.holdLock(lectureId);
     this.emit();
     return lectureId;
   }
@@ -94,6 +96,9 @@ class RecordingController {
             this.lastWarning = reason;
             this.emit();
           },
+          onStopped: () => {
+            if (this.lectureId === lectureId) void this.stop();
+          },
     };
   }
 
@@ -111,15 +116,34 @@ class RecordingController {
     this.lectureId = lecture.id!;
     this.courseId = lecture.courseId;
     this.startedAt = lecture.createdAt;
+    this.holdLock(lecture.id!);
     this.emit();
   }
 
+  private releaseLock?: () => void;
+  /** נעילה בין לשוניות: לשונית אחרת לא "תשחזר" הקלטה שעדיין רצה כאן */
+  private holdLock(lectureId: number) {
+    try {
+      navigator.locks?.request(`rec-${lectureId}`, () => new Promise<void>((res) => (this.releaseLock = res)));
+    } catch {
+      /* לא נתמך */
+    }
+  }
+
   async pause() {
-    await this.recorder?.pause();
+    try {
+      await this.recorder?.pause();
+    } catch {
+      this.lastWarning = 'המכשיר לא תומך בהשהיה — ההקלטה ממשיכה.';
+    }
     this.emit();
   }
   async resume() {
-    await this.recorder?.resume();
+    try {
+      await this.recorder?.resume();
+    } catch {
+      this.lastWarning = 'לא הצלחתי להמשיך את ההקלטה.';
+    }
     this.emit();
   }
 
@@ -127,17 +151,32 @@ class RecordingController {
   async stop(): Promise<number | null> {
     const rec = this.recorder;
     const id = this.lectureId;
-    if (!rec || id == null) return null;
-    const elapsed = rec.getElapsedMs();
-    await rec.stop();
-    const parts = await db.audio.where('lectureId').equals(id).toArray();
-    const total = parts.reduce((a, p) => a + (p.durationSec || 0), 0) || elapsed / 1000;
-    await db.lectures.update(id, { status: 'pending', durationSec: Math.round(total) });
-    const lecture = await db.lectures.get(id);
-    if (lecture?.nativeSessionId) await BackgroundRecorder.deleteSession({ sessionId: lecture.nativeSessionId }).catch(() => undefined);
-    this.recorder = null;
-    this.lectureId = null;
-    this.emit();
+    if (!rec || id == null || this.stopping) return null;
+    this.stopping = true;
+    try {
+      const elapsed = rec.getElapsedMs();
+      await rec.stop();
+      // מקטע שלא הצליח להישמר (למשל חוסר מקום) — משחזרים מהנתחים
+      await mergeLiveChunks(id);
+      const parts = await db.audio.where('lectureId').equals(id).toArray();
+      const total = parts.reduce((a, p) => a + (p.durationSec || 0), 0) || elapsed / 1000;
+      await db.lectures.update(id, { status: 'pending', durationSec: Math.round(total) });
+      const lecture = await db.lectures.get(id);
+      if (lecture?.nativeSessionId && rec instanceof NativeAudioRecorder) {
+        // מוחקים מהדיסק רק אם כל המקטעים באמת נשמרו באפליקציה
+        const saved = new Set(parts.map((p) => p.index));
+        const allSaved = rec.lastSegments.filter((x) => x.sizeBytes > 0).every((x) => saved.has(x.index));
+        if (allSaved) await BackgroundRecorder.deleteSession({ sessionId: lecture.nativeSessionId }).catch(() => undefined);
+        else await db.lectures.update(id, { progressText: 'חלק מההקלטה לא נטען — הוא נשאר שמור במכשיר וייטען בפתיחה הבאה.' });
+      }
+    } finally {
+      this.recorder = null;
+      this.lectureId = null;
+      this.stopping = false;
+      this.releaseLock?.();
+      this.releaseLock = undefined;
+      this.emit();
+    }
     if (getSettings().autoProcess) void processLecture(id);
     return id;
   }
@@ -154,9 +193,17 @@ export async function recoverInterruptedRecordings() {
   let nativeStatus: { recording: boolean; sessionId?: string } | null = null;
   if (native) nativeStatus = await BackgroundRecorder.getStatus().catch(() => null);
 
+  let held = new Set<string>();
+  try {
+    const q = await navigator.locks?.query();
+    held = new Set((q?.held ?? []).map((x) => x.name ?? ''));
+  } catch {
+    /* לא נתמך */
+  }
   const stuck = await db.lectures.where('status').equals('recording').toArray();
   for (const l of stuck) {
     if (recording.lectureId === l.id) continue;
+    if (held.has(`rec-${l.id}`)) continue; // ההקלטה עדיין רצה בלשונית אחרת
     // באנדרואיד ההקלטה אולי עדיין רצה ברקע — לא נוגעים בה; המשתמש יעצור מההתראה
     if (nativeStatus?.recording && nativeStatus.sessionId === l.nativeSessionId) continue;
 
@@ -164,32 +211,22 @@ export async function recoverInterruptedRecordings() {
     if (native && l.nativeSessionId) {
       const { sessions } = await BackgroundRecorder.listSessions().catch(() => ({ sessions: [] as { sessionId: string; segments: any[] }[] }));
       const sess = sessions.find((x) => x.sessionId === l.nativeSessionId);
+      let complete = true;
       for (const seg of sess?.segments ?? []) {
         const has = await db.audio.where('[lectureId+index]').equals([id, seg.index]).count();
         if (has || !seg.sizeBytes) continue;
         try {
           const blob = await readNativeFile(seg);
+          // משך 0 = מקטע שנקטע בקריסה; המשך המדויק יחושב בזמן העיבוד
           await db.audio.add({ lectureId: id, index: seg.index, blob, mimeType: seg.mimeType || 'audio/aac', durationSec: seg.durationMs / 1000 });
         } catch {
-          /* קובץ פגום — מדלגים */
+          complete = false;
         }
       }
-      if (sess) await BackgroundRecorder.deleteSession({ sessionId: sess.sessionId }).catch(() => undefined);
+      if (sess && complete) await BackgroundRecorder.deleteSession({ sessionId: sess.sessionId }).catch(() => undefined);
     }
 
-    const chunks = await db.liveChunks.where('lectureId').equals(id).toArray();
-    const bySeg = new Map<number, typeof chunks>();
-    for (const c of chunks) bySeg.set(c.segmentIndex, [...(bySeg.get(c.segmentIndex) ?? []), c]);
-    for (const [segIndex, list] of bySeg) {
-      const has = await db.audio.where('[lectureId+index]').equals([id, segIndex]).count();
-      if (has) continue;
-      list.sort((a, b) => a.seq - b.seq);
-      const mime = list[0].mimeType;
-      const blob = new Blob(list.map((c) => c.blob), { type: mime });
-      // משך משוער לפי מספר הנתחים (כל נתח = 5 שניות)
-      await db.audio.add({ lectureId: id, index: segIndex, blob, mimeType: mime, durationSec: list.length * 5 });
-    }
-    await db.liveChunks.where('lectureId').equals(id).delete();
+    await mergeLiveChunks(id);
     const parts = await db.audio.where('lectureId').equals(id).toArray();
     if (!parts.length) {
       await db.lectures.update(id, { status: 'error', error: 'ההקלטה נקטעה לפני שנשמר שמע.' });
@@ -202,4 +239,21 @@ export async function recoverInterruptedRecordings() {
       progressText: 'ההקלטה נקטעה (האפליקציה נסגרה) — מה שהוקלט עד אז נשמר.',
     });
   }
+}
+
+/** מאחד נתחי ביניים (כל 5 שניות) של מקטעים שלא נשמרו במלואם לקובץ אחד לכל מקטע */
+async function mergeLiveChunks(id: number) {
+  const chunks = await db.liveChunks.where('lectureId').equals(id).toArray();
+  const bySeg = new Map<number, typeof chunks>();
+  for (const c of chunks) bySeg.set(c.segmentIndex, [...(bySeg.get(c.segmentIndex) ?? []), c]);
+  for (const [segIndex, list] of bySeg) {
+    const has = await db.audio.where('[lectureId+index]').equals([id, segIndex]).count();
+    if (has) continue;
+    list.sort((a, b) => a.seq - b.seq || a.createdAt - b.createdAt);
+    const mime = list[0].mimeType;
+    const blob = new Blob(list.map((c) => c.blob), { type: mime });
+    // 0 = משך לא ידוע; ffmpeg יחשב אותו בזמן העיבוד
+    await db.audio.add({ lectureId: id, index: segIndex, blob, mimeType: mime, durationSec: list.length * 5 });
+  }
+  await db.liveChunks.where('lectureId').equals(id).delete();
 }

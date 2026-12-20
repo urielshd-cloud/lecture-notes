@@ -74,6 +74,10 @@ export async function transcribeChunk(
   const segments = parseTranscriptJson(r.text)
     .map((x) => ({ ...x, start: Math.max(0, Math.min(input.durationSec, x.start)) }))
     .sort((a, b) => a.start - b.start);
+  if (r.finishReason === 'MAX_TOKENS') {
+    const last = segments[segments.length - 1]?.start ?? 0;
+    segments.push({ start: last, text: '[התמלול של קטע זה נקטע כאן בגלל מגבלת אורך. אפשר להקטין את "אורך קטע לתמלול" בהגדרות ולתמלל מחדש.]' });
+  }
   return { segments, model: r.model };
 }
 
@@ -151,5 +155,7 @@ export async function summarize(
     signal,
     onStatus,
   });
-  return { markdown: r.text.replace(/^```(?:markdown|md)?\s*|\s*```$/g, '').trim(), model: r.model };
+  let markdown = r.text.replace(/^```(?:markdown|md)?\s*|\s*```$/g, '').trim();
+  if (r.finishReason === 'MAX_TOKENS') markdown += '\n\n> הסיכום נקטע באמצע בגלל מגבלת אורך. אפשר לבחור "סכם מחדש" בתפריט ⋮.';
+  return { markdown, model: r.model };
 }

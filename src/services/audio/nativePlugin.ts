@@ -49,8 +49,8 @@ export interface BackgroundRecorderPlugin {
   listSessions(): Promise<{ sessions: { sessionId: string; segments: NativeSegmentInfo[] }[] }>;
   deleteSession(options: { sessionId: string }): Promise<void>;
   addListener(event: 'segment', fn: (s: NativeSegmentInfo) => void): Promise<PluginListenerHandle>;
-  addListener(event: 'error', fn: (e: { message: string }) => void): Promise<PluginListenerHandle>;
-  addListener(event: 'interrupted', fn: (e: { reason: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'error', fn: (e: { sessionId?: string; message: string }) => void): Promise<PluginListenerHandle>;
+  addListener(event: 'interrupted', fn: (e: { sessionId?: string; reason: string }) => void): Promise<PluginListenerHandle>;
 }
 
 export const BackgroundRecorder = registerPlugin<BackgroundRecorderPlugin>('BackgroundRecorder');

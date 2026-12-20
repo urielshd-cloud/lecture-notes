@@ -45,6 +45,8 @@ export interface RecorderCallbacks {
   onError?: (error: Error) => void;
   /** ההקלטה נעצרה מבחוץ (למשל המערכת עצרה את המיקרופון) */
   onInterrupted?: (reason: string) => void;
+  /** ההקלטה נעצרה מעצמה (התראה, שגיאה, ניתוק מיקרופון) — הבקר צריך לסיים את השיעור */
+  onStopped?: () => void;
 }
 
 export type RecorderState = 'idle' | 'recording' | 'paused';
