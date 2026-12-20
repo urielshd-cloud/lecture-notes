@@ -56,8 +56,9 @@ jobs:
           java-version: 21
           cache: gradle
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      # ה-Android SDK כבר מותקן ב-ubuntu-latest (ANDROID_HOME); Gradle מוריד לבד את מה שחסר
+      - name: Check Android SDK
+        run: echo "ANDROID_HOME=$ANDROID_HOME" && ls "$ANDROID_HOME/platforms" | tail -3
 
       - name: Build debug APK
         run: |
