@@ -1,0 +1,14 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">מחברת הרצאות</string>
+    <string name="title_activity_main">מחברת הרצאות</string>
+    <string name="package_name">com.urielshd.lecturenotes</string>
+    <string name="custom_url_scheme">com.urielshd.lecturenotes</string>
+
+    <!-- התראת ההקלטה ברקע -->
+    <string name="recorder_channel_name">הקלטה</string>
+    <string name="recorder_channel_description">התראה קבועה בזמן הקלטת שיעור</string>
+    <string name="recorder_paused_text">ההקלטה מושהית</string>
+    <string name="recorder_silenced_text">המיקרופון בשימוש של אפליקציה אחרת — ההקלטה תמשיך כשיתפנה</string>
+    <string name="recorder_stop_action">עצור</string>
+</resources>
