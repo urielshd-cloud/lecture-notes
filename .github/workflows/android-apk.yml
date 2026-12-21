@@ -1,4 +1,5 @@
 name: Android APK
+# build trigger: verifies signing config without the committed keystore
 
 on:
   push:
