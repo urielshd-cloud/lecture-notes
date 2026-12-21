@@ -16,19 +16,22 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    // מפתח debug קבוע (סיסמה ציבורית "android") — כדי שכל APK שנבנה ב-CI יוכל
-    // להתעדכן מעל הגרסה הקודמת בטלפון בלי להסיר אותה (ובלי לאבד את ההקלטות השמורות)
+    // מפתח חתימה קבוע (לא נשמר בריפו כי הריפו ציבורי): אם הקובץ debug.keystore קיים מקומית
+    // משתמשים בו, כדי ש-APK חדש יתעדכן מעל הקודם בלי למחוק את ההקלטות. אחרת — מפתח debug רגיל.
+    def fixedKeystore = file('debug.keystore')
     signingConfigs {
-        debug {
-            storeFile file('debug.keystore')
-            storePassword 'android'
-            keyAlias 'androiddebugkey'
-            keyPassword 'android'
+        if (fixedKeystore.exists()) {
+            fixed {
+                storeFile fixedKeystore
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
         }
     }
     buildTypes {
         debug {
-            signingConfig signingConfigs.debug
+            if (fixedKeystore.exists()) signingConfig signingConfigs.fixed
         }
         release {
             minifyEnabled false

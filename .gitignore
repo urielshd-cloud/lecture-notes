@@ -11,3 +11,4 @@ android/app/src/main/assets/public
 .env
 .env.local
 tsconfig.tsbuildinfo
+android/app/debug.keystore
