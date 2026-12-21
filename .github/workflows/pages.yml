@@ -1,28 +1,23 @@
-name: Deploy to GitHub Pages
+name: Publish web app (gh-pages branch)
 
-# פורס את גרסת הרשת ל-GitHub Pages.
-# בחשבון GitHub חינמי, Pages עובד רק בריפו ציבורי — לכן השלב מדלג כל עוד הריפו פרטי.
+# בונה את גרסת הרשת ודוחף אותה לענף gh-pages.
+# GitHub Pages מגיש את הענף הזה בכתובת https://urielshd-cloud.github.io/lecture-notes/
+# (בחשבון חינמי — כשהריפו ציבורי, ו-Settings → Pages → Source: Deploy from a branch → gh-pages).
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
 concurrency:
   group: pages
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    if: ${{ !github.event.repository.private }}
+  publish:
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,9 +26,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-      - id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Push dist to gh-pages
+        run: |
+          cd dist
+          touch .nojekyll
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "Web build from ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" gh-pages

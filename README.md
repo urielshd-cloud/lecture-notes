@@ -31,7 +31,7 @@ npm run build        # בנייה ל-dist/
 ```
 
 ## פריסה
-- **GitHub Pages:** ה-workflow `pages.yml` פורס אוטומטית — עובד בחשבון חינמי רק כשהריפו ציבורי (Settings → Pages → Source: GitHub Actions).
+- **GitHub Pages:** ה-workflow `pages.yml` בונה ודוחף לענף `gh-pages` בכל עדכון. בחשבון חינמי: הריפו ציבורי, ו-Settings → Pages → Source: Deploy from a branch → `gh-pages`. הכתובת: https://urielshd-cloud.github.io/lecture-notes/
 - **כל אחסון סטטי:** תוכן `dist/` (או ה-artifact `lecture-notes-web` מ-Actions) אפשר לגרור ל-Netlify Drop.
 - **אנדרואיד:** ה-workflow `android-apk.yml` בונה APK בכל דחיפה — Actions → הריצה האחרונה → `lecture-notes-apk`.
 
